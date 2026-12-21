@@ -1,150 +1,200 @@
 "use strict";
 
 // ========================================
-// 設定
+// 基本設定
 // ========================================
 
-const STORAGE_KEY = "deliveryTrackerHouses";
+const $ = id => document.getElementById(id);
 
-// 停止と判定する秒数
+const STORE = "deliveryTrackerHouses";
+const REG_STORE = "deliveryRegistrationVisible";
+
 const STOP_SECONDS = 3;
-
-// 停止判定距離の下限
-const MIN_STOP_THRESHOLD_METERS = 6;
-
-// GPS精度が悪いときに判定範囲が
-// 無制限に広がらないようにする上限
-const MAX_STOP_THRESHOLD_METERS = 20;
-
-// 初期地図位置
-// GPS取得後、自動的に現在地へ移動する
-const DEFAULT_MAP_CENTER = [36.2048, 138.2529];
-const DEFAULT_MAP_ZOOM = 5;
+const MATCH_METERS = 15;
+const MAX_ACCURACY = 20;
+const MAX_GAP_MS = 10000;
 
 
 // ========================================
-// Leaflet関連
-// ========================================
-
-let map = null;
-let currentMarker = null;
-let accuracyCircle = null;
-
-let routeLine = null;
-let routePoints = [];
-
-let stopMarkers = [];
-let houseMarkers = new Map();
-
-let temporaryMarker = null;
-
-
-// ========================================
-// GPS・記録状態
-// ========================================
-
-let tracking = false;
-let hasCenteredOnCurrentLocation = false;
-
-let updateCount = 0;
-
-let lastLat = null;
-let lastLng = null;
-let lastUpdateTime = null;
-
-let stopTime = 0;
-let currentlyStopped = false;
-
-
-// ========================================
-// 配達先登録状態
+// データ・状態
 // ========================================
 
 let houses = loadHouses();
 
-let searchCandidates = [];
+let map;
+let houseLayer;
+let stopLayer;
 
-let selectedLat = null;
-let selectedLng = null;
+let plannedLine;
+let actualLine;
 
-let selectedPositionSource = null;
+let currentDot;
+let accuracyCircle;
+let draftPin;
 
+let latest = null;
 
-// ========================================
-// HTML要素
-// ========================================
+let tracking = false;
+let following = false;
 
-const startBtn =
-    document.getElementById("startBtn");
+let currentIndex = 0;
+let planVisible = true;
 
-const stopBtn =
-    document.getElementById("stopBtn");
+let route = [];
+let stops = [];
 
-const clearBtn =
-    document.getElementById("clearBtn");
+let prevFix = null;
 
-const recordStatus =
-    document.getElementById("recordStatus");
+let anchor = null;
+let anchorTime = null;
 
-const houseNameInput =
-    document.getElementById("houseName");
+let stopLatched = false;
+let updates = 0;
 
-const houseAddressInput =
-    document.getElementById("houseAddress");
-
-const searchAddressBtn =
-    document.getElementById("searchAddressBtn");
-
-const manualPositionBtn =
-    document.getElementById("manualPositionBtn");
-
-const registerHouseBtn =
-    document.getElementById("registerHouseBtn");
-
-const searchStatus =
-    document.getElementById("searchStatus");
-
-const candidateArea =
-    document.getElementById("candidateArea");
-
-const candidateList =
-    document.getElementById("candidateList");
-
-const selectedLatText =
-    document.getElementById("selectedLat");
-
-const selectedLngText =
-    document.getElementById("selectedLng");
-
-const houseList =
-    document.getElementById("houseList");
-
-const houseCount =
-    document.getElementById("houseCount");
-
-const emptyHouseMessage =
-    document.getElementById("emptyHouseMessage");
+let selected = null;
+let session = [];
 
 
 // ========================================
-// 初期化
+// ID生成
 // ========================================
 
-initializeMap();
-updateHouseList();
-drawHouses();
-startLocationWatch();
+function newId() {
+
+    if (
+        globalThis.crypto &&
+        crypto.randomUUID
+    ) {
+        return crypto.randomUUID();
+    }
+
+    return (
+        String(Date.now()) +
+        Math.random().toString(36).slice(2)
+    );
+}
+
+
+// ========================================
+// 配達先読込
+// ========================================
+
+function loadHouses() {
+
+    try {
+
+        const data = JSON.parse(
+            localStorage.getItem(STORE) || "[]"
+        );
+
+        if (!Array.isArray(data)) {
+            return [];
+        }
+
+        return data
+            .filter(h =>
+                Number.isFinite(Number(h.lat)) &&
+                Number.isFinite(Number(h.lng))
+            )
+            .map(h => ({
+
+                ...h,
+
+                id: String(h.id ?? newId()),
+
+                lat: Number(h.lat),
+                lng: Number(h.lng),
+
+                note: String(
+                    h.note ?? h.address ?? ""
+                )
+
+            }));
+
+    } catch (error) {
+
+        console.error(
+            "配達先読込エラー",
+            error
+        );
+
+        return [];
+    }
+}
+
+
+// ========================================
+// 配達先保存
+// ========================================
+
+function save() {
+
+    try {
+
+        localStorage.setItem(
+            STORE,
+            JSON.stringify(houses)
+        );
+
+    } catch (error) {
+
+        alert(
+            "配達先を保存できませんでした：" +
+            error.message
+        );
+    }
+}
+
+
+// ========================================
+// 2地点間距離（m）
+// ========================================
+
+function dist(a, b) {
+
+    const rad = Math.PI / 180;
+    const R = 6371000;
+
+    const dLat =
+        (b.lat - a.lat) * rad;
+
+    const dLng =
+        (b.lng - a.lng) * rad;
+
+    const x =
+        Math.sin(dLat / 2) ** 2 +
+
+        Math.cos(a.lat * rad) *
+        Math.cos(b.lat * rad) *
+
+        Math.sin(dLng / 2) ** 2;
+
+    return 2 * R * Math.atan2(
+        Math.sqrt(x),
+        Math.sqrt(1 - x)
+    );
+}
+
+
+// ========================================
+// メッセージ表示
+// ========================================
+
+function message(text) {
+
+    $("deliveryMessage").textContent = text;
+}
 
 
 // ========================================
 // 地図初期化
 // ========================================
 
-function initializeMap() {
+function initMap() {
 
     map = L.map("map").setView(
-        DEFAULT_MAP_CENTER,
-        DEFAULT_MAP_ZOOM
+        [36.2048, 138.2529],
+        5
     );
 
     L.tileLayer(
@@ -157,64 +207,60 @@ function initializeMap() {
         }
     ).addTo(map);
 
+    houseLayer = L.layerGroup().addTo(map);
+    stopLayer = L.layerGroup().addTo(map);
+
+    actualLine = L.polyline(
+        [],
+        {
+            color: "#126ce1",
+            weight: 5
+        }
+    ).addTo(map);
+
+    plannedLine = L.polyline(
+        [],
+        {
+            color: "#7543a6",
+            weight: 4,
+            dashArray: "8 8"
+        }
+    ).addTo(map);
+
+    // 地図タップで仮ピン
     map.on("click", event => {
 
-        setTemporaryPosition(
-            event.latlng.lat,
-            event.latlng.lng,
-            "manual-correction"
-        );
-
-        setSearchMessage(
-            "地図上で位置を指定しました。仮ピンをドラッグして補正できます。",
-            "success"
-        );
-    });
-}
-
-
-// ========================================
-// localStorage
-// ========================================
-
-function loadHouses() {
-
-    try {
-
-        const saved =
-            localStorage.getItem(
-                STORAGE_KEY
-            );
-
-        if (!saved) {
-            return [];
+        if (
+            tracking ||
+            !$("registrationToggle").checked
+        ) {
+            return;
         }
 
-        const parsed =
-            JSON.parse(saved);
-
-        return Array.isArray(parsed)
-            ? parsed
-            : [];
-
-    } catch (error) {
-
-        console.error(
-            "配達先データ読込エラー",
-            error
+        setDraft(
+            event.latlng.lat,
+            event.latlng.lng
         );
+    });
 
-        return [];
-    }
-}
+    // 手動操作で追尾停止
+    map.on("dragstart", () => {
 
+        if (tracking) {
 
-function saveHouses() {
+            following = false;
+            updateFollow();
+        }
+    });
 
-    localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(houses)
-    );
+    map.on("zoomstart", () => {
+
+        if (tracking) {
+
+            following = false;
+            updateFollow();
+        }
+    });
 }
 
 
@@ -222,1435 +268,1148 @@ function saveHouses() {
 // 配達先一覧
 // ========================================
 
-function updateHouseList() {
+function refreshHouses() {
 
-    houseList.innerHTML = "";
+    houseLayer.clearLayers();
 
-    houseCount.textContent =
-        `${houses.length}件`;
+    $("houseList").replaceChildren();
 
-    emptyHouseMessage.style.display =
-        houses.length === 0
-            ? "block"
-            : "none";
+    $("houseCount").textContent =
+        houses.length + "件";
 
-    houses.forEach(house => {
+    houses.forEach((house, index) => {
 
-        const item =
+        const marker = L.marker([
+            house.lat,
+            house.lng
+        ]);
+
+        const popup = document.createElement("div");
+        popup.textContent =
+            `${index + 1}. ${house.name}`;
+
+        marker.bindPopup(popup);
+        marker.addTo(houseLayer);
+
+        const li =
             document.createElement("li");
 
-        item.className =
-            "house-item";
+        li.className = "houseItem";
 
-        const information =
+        const title =
+            document.createElement("strong");
+
+        title.textContent =
+            `${index + 1}. ${house.name}`;
+
+        const note =
+            document.createElement("small");
+
+        note.textContent =
+            house.note || "備考なし";
+
+        const buttons =
             document.createElement("div");
 
-        const name =
-            document.createElement("span");
+        buttons.className = "houseActions";
 
-        name.className =
-            "house-name";
+        const actions = [
 
-        name.textContent =
-            house.name;
+            ["↑", () => reorder(index, -1)],
 
-        const address =
-            document.createElement("span");
+            ["↓", () => reorder(index, 1)],
 
-        address.className =
-            "house-address";
+            [
+                "表示",
+                () => map.setView(
+                    [house.lat, house.lng],
+                    18
+                )
+            ],
 
-        address.textContent =
-            house.address ||
-            "住所未入力";
+            [
+                "削除",
+                () => removeHouse(house.id)
+            ]
 
-        const coordinates =
-            document.createElement("span");
+        ];
 
-        coordinates.className =
-            "house-coordinates";
+        actions.forEach(
+            ([text, handler], buttonIndex) => {
 
-        coordinates.textContent =
-            `緯度 ${house.lat.toFixed(6)} / 経度 ${house.lng.toFixed(6)}`;
+                const button =
+                    document.createElement("button");
 
-        information.append(
-            name,
-            address,
-            coordinates
+                button.type = "button";
+                button.textContent = text;
+
+                button.className =
+                    buttonIndex === 3
+                        ? "red"
+                        : buttonIndex === 2
+                            ? "blue"
+                            : "purple";
+
+                button.disabled =
+                    (
+                        buttonIndex === 0 &&
+                        index === 0
+                    ) ||
+                    (
+                        buttonIndex === 1 &&
+                        index === houses.length - 1
+                    );
+
+                button.addEventListener(
+                    "click",
+                    handler
+                );
+
+                buttons.appendChild(button);
+            }
         );
 
-        const actions =
-            document.createElement("div");
-
-        actions.className =
-            "house-actions";
-
-        const showButton =
-            document.createElement("button");
-
-        showButton.type =
-            "button";
-
-        showButton.className =
-            "small-button show-button";
-
-        showButton.textContent =
-            "地図表示";
-
-        showButton.addEventListener(
-            "click",
-            () => showHouseOnMap(house.id)
+        li.append(
+            title,
+            note,
+            buttons
         );
 
-        const deleteButton =
-            document.createElement("button");
-
-        deleteButton.type =
-            "button";
-
-        deleteButton.className =
-            "small-button delete-button";
-
-        deleteButton.textContent =
-            "削除";
-
-        deleteButton.addEventListener(
-            "click",
-            () => deleteHouse(house.id)
-        );
-
-        actions.append(
-            showButton,
-            deleteButton
-        );
-
-        item.append(
-            information,
-            actions
-        );
-
-        houseList.appendChild(item);
+        $("houseList").appendChild(li);
     });
+
+    refreshPlan();
 }
 
 
 // ========================================
-// 配達先ピン
+// 手動順路の並べ替え
 // ========================================
 
-function drawHouses() {
+function reorder(index, direction) {
 
-    houseMarkers.forEach(marker => {
-        map.removeLayer(marker);
-    });
+    const nextIndex =
+        index + direction;
 
-    houseMarkers.clear();
+    if (
+        nextIndex < 0 ||
+        nextIndex >= houses.length
+    ) {
+        return;
+    }
 
-    houses.forEach(house => {
+    [
+        houses[index],
+        houses[nextIndex]
+    ] = [
+        houses[nextIndex],
+        houses[index]
+    ];
 
-        const marker =
-            L.marker(
-                [house.lat, house.lng]
-            )
-            .addTo(map);
-
-        marker.bindPopup(
-            createHousePopup(house)
-        );
-
-        houseMarkers.set(
-            house.id,
-            marker
-        );
-    });
+    save();
+    refreshHouses();
 }
 
 
-function createHousePopup(house) {
+// ========================================
+// 配達先削除
+// ========================================
 
-    const safeName =
-        escapeHtml(house.name);
-
-    const safeAddress =
-        escapeHtml(
-            house.address ||
-            "住所未入力"
-        );
-
-    return `
-        <strong>${safeName}</strong>
-        <br>
-        ${safeAddress}
-        <br>
-        <small>
-            緯度 ${house.lat.toFixed(6)}
-            <br>
-            経度 ${house.lng.toFixed(6)}
-        </small>
-    `;
-}
-
-
-function showHouseOnMap(houseId) {
+function removeHouse(id) {
 
     const house =
-        houses.find(
-            item => item.id === houseId
-        );
+        houses.find(h => h.id === id);
 
     if (!house) {
         return;
     }
 
-    map.setView(
-        [house.lat, house.lng],
-        19
-    );
-
-    const marker =
-        houseMarkers.get(houseId);
-
-    marker?.openPopup();
-}
-
-
-function deleteHouse(houseId) {
-
-    const house =
-        houses.find(
-            item => item.id === houseId
-        );
-
-    if (!house) {
-        return;
-    }
-
-    const shouldDelete =
-        confirm(
+    if (
+        !confirm(
             `「${house.name}」を削除しますか？`
-        );
-
-    if (!shouldDelete) {
+        )
+    ) {
         return;
     }
 
     houses =
-        houses.filter(
-            item => item.id !== houseId
-        );
+        houses.filter(h => h.id !== id);
 
-    saveHouses();
-    updateHouseList();
-    drawHouses();
-
-    navigator.vibrate?.(
-        [80, 40, 80]
-    );
+    save();
+    refreshHouses();
 }
 
 
 // ========================================
-// 国土地理院住所検索
+// 手動順路表示
 // ========================================
 
-searchAddressBtn.addEventListener(
-    "click",
-    searchAddress
-);
+function refreshPlan() {
 
-houseAddressInput.addEventListener(
-    "keydown",
-    event => {
+    const points = planVisible
+        ? houses.map(h => [
+            h.lat,
+            h.lng
+        ])
+        : [];
 
-        if (event.key === "Enter") {
-            event.preventDefault();
-            searchAddress();
-        }
+    plannedLine.setLatLngs(points);
+}
+
+
+// ========================================
+// 仮ピン
+// ========================================
+
+function setDraft(lat, lng, accuracy = null) {
+
+    selected = {
+        lat,
+        lng,
+        accuracy
+    };
+
+    if (!draftPin) {
+
+        draftPin = L.marker(
+            [lat, lng],
+            {
+                draggable: true
+            }
+        ).addTo(map);
+
+        draftPin.on("dragend", () => {
+
+            const position =
+                draftPin.getLatLng();
+
+            setDraft(
+                position.lat,
+                position.lng
+            );
+        });
+
+    } else {
+
+        draftPin.setLatLng([
+            lat,
+            lng
+        ]);
     }
-);
 
-
-async function searchAddress() {
-
-    const address =
-        houseAddressInput.value.trim();
-
-    if (!address) {
-
-        setSearchMessage(
-            "住所を入力してください。",
-            "error"
+    $("selectedPosition").textContent =
+        `登録位置：${lat.toFixed(7)}, ${lng.toFixed(7)}` +
+        (
+            accuracy === null
+                ? "（手動指定）"
+                : `（GPS精度 ${accuracy.toFixed(1)}m）`
         );
 
-        houseAddressInput.focus();
+    $("registerBtn").disabled = false;
+}
+
+
+// ========================================
+// 仮ピン初期化
+// ========================================
+
+function resetDraft() {
+
+    selected = null;
+
+    $("registerBtn").disabled = true;
+
+    $("selectedPosition").textContent =
+        "登録位置：未選択";
+
+    if (draftPin) {
+
+        map.removeLayer(draftPin);
+        draftPin = null;
+    }
+}
+
+
+// ========================================
+// 追尾状態
+// ========================================
+
+function updateFollow() {
+
+    $("followStatus").textContent =
+        tracking
+            ? (
+                following
+                    ? "追尾：ON"
+                    : "追尾：一時停止"
+            )
+            : "追尾：OFF";
+}
+
+
+// ========================================
+// 画面モード切り替え
+// ========================================
+
+function updateMode() {
+
+    const deliveryMode = tracking;
+
+    $("normalView").hidden = deliveryMode;
+    $("normalExtras").hidden = deliveryMode;
+
+    $("deliveryView").hidden =
+        !deliveryMode;
+
+    $("deliveryControls").hidden =
+        !deliveryMode;
+
+    $("modeLabel").textContent =
+        deliveryMode
+            ? "配達モード"
+            : "通常モード";
+
+    updateFollow();
+
+    setTimeout(() => {
+
+        map.invalidateSize();
+
+    }, 80);
+}
+
+
+// ========================================
+// 次の目的地表示
+// ========================================
+
+function refreshDestination() {
+
+    const house =
+        houses[currentIndex];
+
+    $("destinationIndex").textContent =
+        house
+            ? `目的地 ${currentIndex + 1} / ${houses.length}`
+            : "目的地なし";
+
+    $("destinationName").textContent =
+        house
+            ? house.name
+            : "配達先が登録されていません";
+
+    $("destinationNote").textContent =
+        house
+            ? (
+                house.note || "備考なし"
+            )
+            : "";
+
+    const state =
+        house
+            ? session[currentIndex]
+            : "none";
+
+    if (state === "delivered") {
+
+        $("destinationState").textContent =
+            "✓ 配達完了";
+
+    } else if (state === "stopped") {
+
+        $("destinationState").textContent =
+            "● 停止確認済み（投函は未確認）";
+
+    } else {
+
+        $("destinationState").textContent =
+            house
+                ? "○ 未確認"
+                : "";
+    }
+
+    const delivered =
+        session.filter(
+            s => s === "delivered"
+        ).length;
+
+    const stopped =
+        session.filter(
+            s => s === "stopped"
+        ).length;
+
+    const pending =
+        houses.length - delivered - stopped;
+
+    $("deliverySummary").textContent =
+        `配達完了 ${delivered}件 / ` +
+        `停止確認のみ ${stopped}件 / ` +
+        `未確認 ${pending}件`;
+
+    $("prevBtn").disabled =
+        currentIndex <= 0;
+
+    $("nextBtn").disabled =
+        currentIndex >= houses.length - 1;
+
+    $("deliveredBtn").disabled =
+        !house;
+}
+
+
+// ========================================
+// 次の未確認配達先
+// ========================================
+
+function nextPending(from) {
+
+    for (
+        let i = from + 1;
+        i < houses.length;
+        i++
+    ) {
+
+        if (
+            session[i] !== "delivered" &&
+            session[i] !== "stopped"
+        ) {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+
+// ========================================
+// 配達開始
+// ========================================
+
+function start() {
+
+    if (!houses.length) {
+
+        alert(
+            "先に配達先を登録してください。"
+        );
 
         return;
     }
 
-    searchAddressBtn.disabled = true;
-
-    searchAddressBtn.textContent =
-        "検索中...";
-
-    candidateArea.classList.remove(
-        "visible"
-    );
-
-    candidateList.innerHTML = "";
-
-    setSearchMessage(
-        "国土地理院の住所検索を実行しています。",
-        ""
-    );
-
-    const url =
-        "https://msearch.gsi.go.jp/address-search/AddressSearch?q=" +
-        encodeURIComponent(address);
-
-    try {
-
-        const response =
-            await fetch(url);
-
-        if (!response.ok) {
-
-            throw new Error(
-                `HTTP ${response.status}`
-            );
-        }
-
-        const data =
-            await response.json();
-
-        if (!Array.isArray(data)) {
-
-            throw new Error(
-                "検索結果の形式が正しくありません"
-            );
-        }
-
-        searchCandidates =
-            data.filter(
-                isValidGsiCandidate
-            );
-
-        if (
-            searchCandidates.length === 0
-        ) {
-
-            setSearchMessage(
-                "住所候補が見つかりませんでした。住所を町名まで短くするか、「地図から指定」を使ってください。",
-                "error"
-            );
-
-            return;
-        }
-
-        showSearchCandidates();
-
-        setSearchMessage(
-            `${searchCandidates.length}件の候補が見つかりました。候補を選んでください。`,
-            "success"
-        );
-
-    } catch (error) {
-
-        console.error(
-            "住所検索エラー",
-            error
-        );
-
-        setSearchMessage(
-            `住所検索に失敗しました：${error.message}`,
-            "error"
-        );
-
-    } finally {
-
-        searchAddressBtn.disabled =
-            false;
-
-        searchAddressBtn.textContent =
-            "🔍 住所を検索";
-    }
-}
-
-
-function isValidGsiCandidate(candidate) {
-
-    const coordinates =
-        candidate?.geometry?.coordinates;
-
-    return (
-        Array.isArray(coordinates) &&
-        coordinates.length >= 2 &&
-        Number.isFinite(
-            Number(coordinates[0])
-        ) &&
-        Number.isFinite(
-            Number(coordinates[1])
-        )
-    );
-}
-
-
-function showSearchCandidates() {
-
-    candidateList.innerHTML = "";
-
-    searchCandidates.forEach(
-        (candidate, index) => {
-
-            const item =
-                document.createElement("li");
-
-            const button =
-                document.createElement("button");
-
-            button.type =
-                "button";
-
-            button.className =
-                "candidate-button";
-
-            button.textContent =
-                candidate.properties?.title ||
-                `候補 ${index + 1}`;
-
-            button.addEventListener(
-                "click",
-                () => selectSearchCandidate(
-                    candidate
-                )
-            );
-
-            item.appendChild(button);
-
-            candidateList.appendChild(item);
-        }
-    );
-
-    candidateArea.classList.add(
-        "visible"
-    );
-}
-
-
-function selectSearchCandidate(candidate) {
-
-    // 国土地理院は
-    // [経度, 緯度] の順に返す
-    const longitude =
-        Number(
-            candidate.geometry.coordinates[0]
-        );
-
-    const latitude =
-        Number(
-            candidate.geometry.coordinates[1]
-        );
-
-    setTemporaryPosition(
-        latitude,
-        longitude,
-        "gsi"
-    );
-
-    map.setView(
-        [latitude, longitude],
-        18
-    );
-
-    setSearchMessage(
-        "候補位置を表示しました。実際の新聞受け位置へ仮ピンを移動してから登録してください。",
-        "success"
-    );
-
-    candidateArea.classList.remove(
-        "visible"
-    );
-}
-
-
-// ========================================
-// 手動位置指定・仮ピン
-// ========================================
-
-manualPositionBtn.addEventListener(
-    "click",
-    () => {
-
-        let latitude;
-        let longitude;
-
-        if (
-            currentMarker
-        ) {
-
-            const currentPosition =
-                currentMarker.getLatLng();
-
-            latitude =
-                currentPosition.lat;
-
-            longitude =
-                currentPosition.lng;
-
-        } else {
-
-            const mapCenter =
-                map.getCenter();
-
-            latitude =
-                mapCenter.lat;
-
-            longitude =
-                mapCenter.lng;
-        }
-
-        setTemporaryPosition(
-            latitude,
-            longitude,
-            "manual"
-        );
-
-        map.setView(
-            [latitude, longitude],
-            18
-        );
-
-        setSearchMessage(
-            "仮ピンを表示しました。地図タップまたはドラッグで配達地点を指定してください。",
-            "success"
-        );
-    }
-);
-
-
-function setTemporaryPosition(
-    latitude,
-    longitude,
-    source
-) {
-
-    selectedLat =
-        Number(latitude);
-
-    selectedLng =
-        Number(longitude);
-
-    selectedPositionSource =
-        source;
-
     if (
-        temporaryMarker
+        stops.length > 0 ||
+        route.length > 0
     ) {
 
-        temporaryMarker.setLatLng(
-            [selectedLat, selectedLng]
+        const confirmed = confirm(
+            "新しい配達を開始します。\n" +
+            "前回の移動・停止履歴は消去されます。\n" +
+            "続けますか？"
+        );
+
+        if (!confirmed) {
+            return;
+        }
+    }
+
+    clearTrack(false);
+
+    session =
+        houses.map(() => "pending");
+
+    currentIndex = 0;
+
+    tracking = true;
+    following = true;
+
+    updateMode();
+    refreshDestination();
+
+    message(
+        "停止検知では「停止確認済み」となります。" +
+        "配達完了は手動で確定してください。"
+    );
+
+    if (latest) {
+
+        map.setView(
+            [latest.lat, latest.lng],
+            18
+        );
+    }
+
+    navigator.vibrate?.(100);
+}
+
+
+// ========================================
+// 配達終了
+// ========================================
+
+function end() {
+
+    tracking = false;
+    following = false;
+
+    anchor = null;
+    prevFix = null;
+
+    updateMode();
+
+    const delivered =
+        session.filter(
+            s => s === "delivered"
+        ).length;
+
+    const stopped =
+        session.filter(
+            s => s === "stopped"
+        ).length;
+
+    const pendingNames =
+        houses
+            .filter(
+                (h, i) =>
+                    session[i] !== "delivered"
+            )
+            .map(h => h.name);
+
+    $("lastResult").textContent =
+        `配達終了：完了 ${delivered}/${houses.length}件、` +
+        `停止確認のみ ${stopped}件。` +
+        `配達未完了：` +
+        (
+            pendingNames.length
+                ? pendingNames.join("、")
+                : "なし"
+        );
+}
+
+
+// ========================================
+// 履歴消去
+// ========================================
+
+function clearTrack(ask = true) {
+
+    if (ask) {
+
+        const confirmed = confirm(
+            "青い移動ルートと赤い停止地点を消去しますか？\n" +
+            "配達先は残ります。"
+        );
+
+        if (!confirmed) {
+            return;
+        }
+    }
+
+    route = [];
+    stops = [];
+
+    actualLine.setLatLngs([]);
+    stopLayer.clearLayers();
+
+    prevFix = null;
+    anchor = null;
+    anchorTime = null;
+
+    stopLatched = false;
+
+    $("stopCount").textContent =
+        "停止地点数：0";
+}
+
+
+// ========================================
+// 配達完了（手動）
+// ========================================
+
+function confirmDelivered() {
+
+    if (!houses[currentIndex]) {
+        return;
+    }
+
+    session[currentIndex] =
+        "delivered";
+
+    const next =
+        nextPending(currentIndex);
+
+    if (next >= 0) {
+        currentIndex = next;
+    }
+
+    refreshDestination();
+
+    message(
+        "配達完了を記録しました。"
+    );
+
+    navigator.vibrate?.(100);
+}
+
+
+// ========================================
+// 停止地点記録
+// ========================================
+
+function markStop(position) {
+
+    if (
+        !tracking ||
+        stopLatched
+    ) {
+        return;
+    }
+
+    stopLatched = true;
+
+    stops.push({
+
+        lat: position.lat,
+        lng: position.lng,
+
+        time: Date.now()
+
+    });
+
+    L.circleMarker(
+        [position.lat, position.lng],
+        {
+            radius: 8,
+            color: "#b91c1c",
+            fillColor: "#ef4444",
+            fillOpacity: 0.8
+        }
+    )
+    .bindPopup("3秒停止候補")
+    .addTo(stopLayer);
+
+    $("stopCount").textContent =
+        `停止地点数：${stops.length}`;
+
+    // 15m以内の未確認配達先を探す
+    const candidates =
+        houses
+            .map((house, index) => ({
+
+                index,
+
+                distance:
+                    dist(position, house)
+
+            }))
+            .filter(item =>
+
+                item.distance <= MATCH_METERS &&
+
+                session[item.index] === "pending"
+
+            )
+            .sort(
+                (a, b) =>
+                    a.distance - b.distance
+            );
+
+    if (!candidates.length) {
+        return;
+    }
+
+    // 最も近い1件だけ確認
+    const index =
+        candidates[0].index;
+
+    session[index] = "stopped";
+
+    const next =
+        nextPending(index);
+
+    if (next >= 0) {
+
+        currentIndex = next;
+
+    } else {
+
+        currentIndex = index;
+    }
+
+    refreshDestination();
+
+    message(
+        `「${houses[index].name}」付近で停止を検出しました。` +
+        "投函完了ではありません。"
+    );
+
+    navigator.vibrate?.([
+        160, 70, 160
+    ]);
+}
+
+
+// ========================================
+// GPS更新
+// ========================================
+
+function onFix(position) {
+
+    const current = {
+
+        lat:
+            position.coords.latitude,
+
+        lng:
+            position.coords.longitude,
+
+        accuracy:
+            position.coords.accuracy,
+
+        time:
+            position.timestamp || Date.now()
+
+    };
+
+    latest = current;
+    updates++;
+
+    $("gpsInfo").textContent =
+        `緯度 ${current.lat.toFixed(6)} / ` +
+        `経度 ${current.lng.toFixed(6)} / ` +
+        `精度 ${current.accuracy.toFixed(1)}m / ` +
+        `更新 ${updates}回`;
+
+    // 現在位置マーカー
+    if (!currentDot) {
+
+        currentDot = L.circleMarker(
+            [current.lat, current.lng],
+            {
+                radius: 8,
+                color: "#ffffff",
+                weight: 2,
+                fillColor: "#126ce1",
+                fillOpacity: 1
+            }
+        ).addTo(map);
+
+        accuracyCircle = L.circle(
+            [current.lat, current.lng],
+            {
+                radius: current.accuracy,
+                color: "#126ce1",
+                weight: 1,
+                fillOpacity: 0.08
+            }
+        ).addTo(map);
+
+        map.setView(
+            [current.lat, current.lng],
+            17
         );
 
     } else {
 
-        temporaryMarker =
-            L.marker(
-                [selectedLat, selectedLng],
-                {
-                    draggable: true
-                }
-            )
-            .addTo(map)
-            .bindPopup(
-                "登録予定位置<br>ドラッグして補正できます"
-            );
+        currentDot.setLatLng([
+            current.lat,
+            current.lng
+        ]);
 
-        temporaryMarker.on(
-            "dragend",
-            () => {
+        accuracyCircle.setLatLng([
+            current.lat,
+            current.lng
+        ]);
 
-                const position =
-                    temporaryMarker.getLatLng();
-
-                selectedLat =
-                    position.lat;
-
-                selectedLng =
-                    position.lng;
-
-                selectedPositionSource =
-                    "manual-correction";
-
-                updateSelectedPositionDisplay();
-
-                setSearchMessage(
-                    "仮ピンの位置を補正しました。",
-                    "success"
-                );
-            }
+        accuracyCircle.setRadius(
+            current.accuracy
         );
     }
 
-    temporaryMarker.openPopup();
+    // 通常モードでは記録しない
+    if (!tracking) {
+        return;
+    }
 
-    updateSelectedPositionDisplay();
-}
+    // 青い移動ルート
+    route.push([
+        current.lat,
+        current.lng
+    ]);
 
+    actualLine.setLatLngs(route);
 
-function updateSelectedPositionDisplay() {
+    // 現在地追尾
+    if (
+        following &&
+        dist(current, map.getCenter()) > 35
+    ) {
 
-    const hasPosition =
-        Number.isFinite(selectedLat) &&
-        Number.isFinite(selectedLng);
+        map.panTo([
+            current.lat,
+            current.lng
+        ]);
+    }
 
-    if (!hasPosition) {
+    // GPS更新間隔・精度を確認
+    if (
+        !prevFix ||
 
-        selectedLatText.textContent =
-            "緯度：未選択";
+        current.time <= prevFix.time ||
 
-        selectedLngText.textContent =
-            "経度：未選択";
+        current.time - prevFix.time >
+            MAX_GAP_MS ||
 
-        registerHouseBtn.disabled =
-            true;
+        current.accuracy > MAX_ACCURACY
+    ) {
+
+        anchor = current;
+        anchorTime = current.time;
+
+        stopLatched = false;
+        prevFix = current;
 
         return;
     }
 
-    selectedLatText.textContent =
-        `緯度：${selectedLat.toFixed(7)}`;
+    const threshold =
+        Math.max(
+            6,
+            Math.min(
+                current.accuracy,
+                10
+            )
+        );
 
-    selectedLngText.textContent =
-        `経度：${selectedLng.toFixed(7)}`;
+    // 停止候補の基準点からの距離
+    if (
+        !anchor ||
+        dist(anchor, current) > threshold
+    ) {
 
-    registerHouseBtn.disabled =
-        false;
+        anchor = current;
+        anchorTime = current.time;
+
+        stopLatched = false;
+
+    } else if (
+        current.time - anchorTime >=
+        STOP_SECONDS * 1000
+    ) {
+
+        markStop(current);
+    }
+
+    prevFix = current;
 }
+
+
+// ========================================
+// GPSエラー
+// ========================================
+
+function onGpsError(error) {
+
+    $("gpsInfo").textContent =
+        "位置情報エラー：" +
+        error.message;
+}
+
+
+// ========================================
+// 登録フォームON/OFF
+// ========================================
+
+$("registrationToggle").checked =
+    localStorage.getItem(REG_STORE) === "true";
+
+$("registrationPanel").hidden =
+    !$("registrationToggle").checked;
+
+$("registrationToggle").addEventListener(
+    "change",
+    event => {
+
+        const visible =
+            event.target.checked;
+
+        $("registrationPanel").hidden =
+            !visible;
+
+        localStorage.setItem(
+            REG_STORE,
+            String(visible)
+        );
+    }
+);
+
+
+// ========================================
+// 現在地から登録
+// ========================================
+
+$("fromGpsBtn").addEventListener(
+    "click",
+    () => {
+
+        if (!latest) {
+
+            $("registrationMessage").textContent =
+                "GPS取得待ちです。";
+
+            return;
+        }
+
+        setDraft(
+            latest.lat,
+            latest.lng,
+            latest.accuracy
+        );
+
+        map.setView(
+            [latest.lat, latest.lng],
+            18
+        );
+    }
+);
+
+
+// ========================================
+// 地図から登録
+// ========================================
+
+$("fromMapBtn").addEventListener(
+    "click",
+    () => {
+
+        const center = map.getCenter();
+
+        setDraft(
+            center.lat,
+            center.lng
+        );
+
+        $("registrationMessage").textContent =
+            "地図をタップするか、仮ピンをドラッグしてください。";
+    }
+);
 
 
 // ========================================
 // 配達先登録確定
 // ========================================
 
-registerHouseBtn.addEventListener(
-    "click",
-    registerHouse
-);
-
-
-function registerHouse() {
-
-    const name =
-        houseNameInput.value.trim();
-
-    const address =
-        houseAddressInput.value.trim();
-
-    if (!name) {
-
-        setSearchMessage(
-            "配達先名を入力してください。",
-            "error"
-        );
-
-        houseNameInput.focus();
-
-        return;
-    }
-
-    if (
-        !Number.isFinite(selectedLat) ||
-        !Number.isFinite(selectedLng)
-    ) {
-
-        setSearchMessage(
-            "住所候補を選ぶか、地図から位置を指定してください。",
-            "error"
-        );
-
-        return;
-    }
-
-    const house = {
-
-        id:
-            createHouseId(),
-
-        name,
-
-        address,
-
-        lat:
-            selectedLat,
-
-        lng:
-            selectedLng,
-
-        positionSource:
-            selectedPositionSource ||
-            "manual",
-
-        createdAt:
-            new Date().toISOString(),
-
-        delivered:
-            false
-    };
-
-    houses.push(house);
-
-    saveHouses();
-    updateHouseList();
-    drawHouses();
-
-    showHouseOnMap(house.id);
-
-    resetRegistrationForm();
-
-    setSearchMessage(
-        `「${name}」を登録しました。`,
-        "success"
-    );
-
-    navigator.vibrate?.(
-        [120]
-    );
-}
-
-
-function createHouseId() {
-
-    if (
-        typeof crypto !== "undefined" &&
-        typeof crypto.randomUUID === "function"
-    ) {
-
-        return crypto.randomUUID();
-    }
-
-    return (
-        Date.now().toString() +
-        "-" +
-        Math.random()
-            .toString(16)
-            .slice(2)
-    );
-}
-
-
-function resetRegistrationForm() {
-
-    houseNameInput.value = "";
-    houseAddressInput.value = "";
-
-    searchCandidates = [];
-
-    candidateList.innerHTML = "";
-
-    candidateArea.classList.remove(
-        "visible"
-    );
-
-    selectedLat = null;
-    selectedLng = null;
-
-    selectedPositionSource = null;
-
-    if (
-        temporaryMarker
-    ) {
-
-        map.removeLayer(
-            temporaryMarker
-        );
-
-        temporaryMarker = null;
-    }
-
-    updateSelectedPositionDisplay();
-}
-
-
-// ========================================
-// 配達開始・終了・履歴消去
-// ========================================
-
-startBtn.addEventListener(
+$("registerBtn").addEventListener(
     "click",
     () => {
 
-        tracking = true;
+        const name =
+            $("houseName").value.trim();
 
-        stopTime = 0;
-        currentlyStopped = false;
+        if (!name || !selected) {
 
-        lastLat = null;
-        lastLng = null;
-        lastUpdateTime = null;
+            $("registrationMessage").textContent =
+                "配達先名と位置を指定してください。";
 
-        recordStatus.textContent =
-            "🟢 記録中";
-
-        recordStatus.classList.remove(
-            "stopped"
-        );
-
-        recordStatus.classList.add(
-            "recording"
-        );
-
-        document.getElementById(
-            "status"
-        ).textContent =
-            "状態：記録開始";
-
-        navigator.vibrate?.(
-            [100]
-        );
-    }
-);
-
-
-stopBtn.addEventListener(
-    "click",
-    () => {
-
-        tracking = false;
-
-        stopTime = 0;
-        currentlyStopped = false;
-
-        recordStatus.textContent =
-            "🔴 記録停止中";
-
-        recordStatus.classList.remove(
-            "recording"
-        );
-
-        recordStatus.classList.add(
-            "stopped"
-        );
-
-        document.getElementById(
-            "status"
-        ).textContent =
-            "状態：記録停止";
-
-        document.getElementById(
-            "stopTime"
-        ).textContent =
-            "停止時間：0.0秒";
-
-        navigator.vibrate?.(
-            [200]
-        );
-    }
-);
-
-
-clearBtn.addEventListener(
-    "click",
-    () => {
-
-        const shouldClear =
-            confirm(
-                "青いルートと赤い停止地点を消去しますか？\n登録済み配達先は削除されません。"
-            );
-
-        if (!shouldClear) {
             return;
         }
 
-        routePoints = [];
+        houses.push({
 
-        if (
-            routeLine
-        ) {
+            id: newId(),
 
-            map.removeLayer(
-                routeLine
-            );
+            name,
 
-            routeLine = null;
-        }
+            note:
+                $("houseNote").value.trim(),
 
-        stopMarkers.forEach(
-            marker => {
+            lat:
+                selected.lat,
 
-                map.removeLayer(
-                    marker
-                );
-            }
-        );
+            lng:
+                selected.lng
+        });
 
-        stopMarkers = [];
+        save();
+        refreshHouses();
+        resetDraft();
 
-        stopTime = 0;
-        currentlyStopped = false;
+        $("houseName").value = "";
+        $("houseNote").value = "";
 
-        lastLat = null;
-        lastLng = null;
-        lastUpdateTime = null;
-
-        document.getElementById(
-            "distance"
-        ).textContent =
-            "移動距離：-";
-
-        document.getElementById(
-            "stopTime"
-        ).textContent =
-            "停止時間：0.0秒";
-
-        document.getElementById(
-            "stopCount"
-        ).textContent =
-            "停止地点数：0";
-
-        document.getElementById(
-            "debug"
-        ).textContent =
-            "判定：履歴消去済み";
-
-        navigator.vibrate?.(
-            [100, 50, 100]
-        );
+        $("registrationMessage").textContent =
+            `「${name}」を登録しました。`;
     }
 );
 
 
 // ========================================
-// GPS取得
+// 順路表示
 // ========================================
 
-function startLocationWatch() {
+$("showPlanBtn").addEventListener(
+    "click",
+    () => {
 
-    if (
-        !navigator.geolocation
-    ) {
+        planVisible = true;
+        refreshPlan();
 
-        document.getElementById(
-            "status"
-        ).textContent =
-            "状態：この端末は位置情報に対応していません";
+        if (houses.length) {
 
-        return;
+            map.fitBounds(
+                L.latLngBounds(
+                    houses.map(h => [
+                        h.lat,
+                        h.lng
+                    ])
+                ),
+                {
+                    padding: [30, 30],
+                    maxZoom: 18
+                }
+            );
+        }
     }
+);
+
+
+// ========================================
+// 順路非表示
+// ========================================
+
+$("hidePlanBtn").addEventListener(
+    "click",
+    () => {
+
+        planVisible = false;
+        refreshPlan();
+    }
+);
+
+
+// ========================================
+// 配達操作ボタン
+// ========================================
+
+$("startBtn").addEventListener(
+    "click",
+    start
+);
+
+$("endBtn").addEventListener(
+    "click",
+    end
+);
+
+$("clearBtn").addEventListener(
+    "click",
+    () => clearTrack(true)
+);
+
+$("deliveredBtn").addEventListener(
+    "click",
+    confirmDelivered
+);
+
+
+// ========================================
+// 次の目的地へ
+// ========================================
+
+$("nextBtn").addEventListener(
+    "click",
+    () => {
+
+        if (
+            currentIndex < houses.length - 1
+        ) {
+
+            currentIndex++;
+
+            refreshDestination();
+
+            message(
+                "未確認のまま次の目的地へ移動しました。"
+            );
+        }
+    }
+);
+
+
+// ========================================
+// 前の目的地へ
+// ========================================
+
+$("prevBtn").addEventListener(
+    "click",
+    () => {
+
+        if (currentIndex > 0) {
+
+            currentIndex--;
+
+            refreshDestination();
+
+            message(
+                "前の目的地へ戻りました。"
+            );
+        }
+    }
+);
+
+
+// ========================================
+// 現在地へ戻る
+// ========================================
+
+$("followBtn").addEventListener(
+    "click",
+    () => {
+
+        if (!latest) {
+
+            alert(
+                "GPS取得待ちです。"
+            );
+
+            return;
+        }
+
+        following = tracking;
+
+        map.setView(
+            [latest.lat, latest.lng],
+            18
+        );
+
+        updateFollow();
+    }
+);
+
+
+// ========================================
+// 初期化・GPS監視開始
+// ========================================
+
+initMap();
+
+refreshHouses();
+
+updateMode();
+
+if (navigator.geolocation) {
 
     navigator.geolocation.watchPosition(
-        handleLocationUpdate,
-        handleLocationError,
+        onFix,
+        onGpsError,
         {
             enableHighAccuracy: true,
             maximumAge: 0,
             timeout: 10000
         }
     );
-}
 
+} else {
 
-function handleLocationUpdate(position) {
-
-    const latitude =
-        position.coords.latitude;
-
-    const longitude =
-        position.coords.longitude;
-
-    const accuracy =
-        position.coords.accuracy;
-
-    const now =
-        Date.now();
-
-    updateCount++;
-
-    updateCurrentLocationMarker(
-        latitude,
-        longitude,
-        accuracy
-    );
-
-    updateGpsDisplay(
-        latitude,
-        longitude,
-        accuracy
-    );
-
-    if (
-        !hasCenteredOnCurrentLocation
-    ) {
-
-        map.setView(
-            [latitude, longitude],
-            18
-        );
-
-        hasCenteredOnCurrentLocation =
-            true;
-    }
-
-    if (tracking) {
-
-        addRoutePoint(
-            latitude,
-            longitude
-        );
-
-        updateStopDetection(
-            latitude,
-            longitude,
-            accuracy,
-            now
-        );
-    }
-
-    lastLat =
-        latitude;
-
-    lastLng =
-        longitude;
-
-    lastUpdateTime =
-        now;
-}
-
-
-function updateCurrentLocationMarker(
-    latitude,
-    longitude,
-    accuracy
-) {
-
-    if (
-        currentMarker
-    ) {
-
-        currentMarker.setLatLng(
-            [latitude, longitude]
-        );
-
-    } else {
-
-        currentMarker =
-            L.circleMarker(
-                [latitude, longitude],
-                {
-                    radius: 8,
-                    color: "#005fcc",
-                    weight: 3,
-                    fillColor: "#2f80ed",
-                    fillOpacity: 1
-                }
-            )
-            .addTo(map)
-            .bindPopup("現在位置");
-    }
-
-    if (
-        accuracyCircle
-    ) {
-
-        accuracyCircle.setLatLng(
-            [latitude, longitude]
-        );
-
-        accuracyCircle.setRadius(
-            accuracy
-        );
-
-    } else {
-
-        accuracyCircle =
-            L.circle(
-                [latitude, longitude],
-                {
-                    radius:
-                        accuracy,
-
-                    color:
-                        "#2f80ed",
-
-                    weight:
-                        1,
-
-                    fillColor:
-                        "#2f80ed",
-
-                    fillOpacity:
-                        0.12
-                }
-            )
-            .addTo(map);
-    }
-}
-
-
-function updateGpsDisplay(
-    latitude,
-    longitude,
-    accuracy
-) {
-
-    document.getElementById(
-        "lat"
-    ).textContent =
-        `緯度：${latitude}`;
-
-    document.getElementById(
-        "lng"
-    ).textContent =
-        `経度：${longitude}`;
-
-    document.getElementById(
-        "accuracy"
-    ).textContent =
-        `精度：${accuracy.toFixed(1)}m`;
-
-    document.getElementById(
-        "count"
-    ).textContent =
-        `更新回数：${updateCount}`;
-
-    document.getElementById(
-        "time"
-    ).textContent =
-        "更新時刻：" +
-        new Date()
-            .toLocaleTimeString(
-                "ja-JP"
-            );
-}
-
-
-function handleLocationError(error) {
-
-    console.error(
-        "位置情報エラー",
-        error
-    );
-
-    let message =
-        error.message;
-
-    if (
-        error.code === 1
-    ) {
-
-        message =
-            "位置情報の使用が許可されていません";
-
-    } else if (
-        error.code === 2
-    ) {
-
-        message =
-            "現在位置を取得できません";
-
-    } else if (
-        error.code === 3
-    ) {
-
-        message =
-            "位置情報の取得がタイムアウトしました";
-    }
-
-    document.getElementById(
-        "status"
-    ).textContent =
-        `状態：${message}`;
-}
-
-
-// ========================================
-// 青いルート
-// ========================================
-
-function addRoutePoint(
-    latitude,
-    longitude
-) {
-
-    routePoints.push(
-        [latitude, longitude]
-    );
-
-    if (
-        routeLine
-    ) {
-
-        routeLine.setLatLngs(
-            routePoints
-        );
-
-    } else {
-
-        routeLine =
-            L.polyline(
-                routePoints,
-                {
-                    color: "#0066ff",
-                    weight: 5,
-                    opacity: 0.85
-                }
-            )
-            .addTo(map);
-    }
-}
-
-
-// ========================================
-// 停止判定
-// ========================================
-
-function updateStopDetection(
-    latitude,
-    longitude,
-    accuracy,
-    now
-) {
-
-    if (
-        lastLat === null ||
-        lastLng === null ||
-        lastUpdateTime === null
-    ) {
-
-        return;
-    }
-
-    const distance =
-        getDistanceMeters(
-            lastLat,
-            lastLng,
-            latitude,
-            longitude
-        );
-
-    const elapsedSeconds =
-        Math.max(
-            0,
-            (now - lastUpdateTime) / 1000
-        );
-
-    const stopThreshold =
-        Math.min(
-            Math.max(
-                MIN_STOP_THRESHOLD_METERS,
-                accuracy
-            ),
-            MAX_STOP_THRESHOLD_METERS
-        );
-
-    document.getElementById(
-        "distance"
-    ).textContent =
-        `移動距離：${distance.toFixed(2)}m`;
-
-    document.getElementById(
-        "debug"
-    ).textContent =
-        `判定：距離 ${distance.toFixed(2)}m / 閾値 ${stopThreshold.toFixed(2)}m`;
-
-    if (
-        distance <= stopThreshold
-    ) {
-
-        stopTime +=
-            elapsedSeconds;
-
-        document.getElementById(
-            "stopTime"
-        ).textContent =
-            `停止時間：${stopTime.toFixed(1)}秒`;
-
-        if (
-            stopTime >= STOP_SECONDS
-        ) {
-
-            document.getElementById(
-                "status"
-            ).textContent =
-                "状態：停止中";
-
-            if (
-                !currentlyStopped
-            ) {
-
-                currentlyStopped =
-                    true;
-
-                addStopMarker(
-                    latitude,
-                    longitude
-                );
-            }
-
-        } else {
-
-            document.getElementById(
-                "status"
-            ).textContent =
-                "状態：停止判定中";
-        }
-
-    } else {
-
-        stopTime = 0;
-        currentlyStopped = false;
-
-        document.getElementById(
-            "stopTime"
-        ).textContent =
-            "停止時間：0.0秒";
-
-        document.getElementById(
-            "status"
-        ).textContent =
-            "状態：移動中";
-    }
-}
-
-
-function addStopMarker(
-    latitude,
-    longitude
-) {
-
-    const stoppedAt =
-        new Date();
-
-    const marker =
-        L.circleMarker(
-            [latitude, longitude],
-            {
-                radius: 9,
-                color: "#a40000",
-                weight: 2,
-                fillColor: "#ff2222",
-                fillOpacity: 0.85
-            }
-        )
-        .addTo(map)
-        .bindPopup(
-            "停止地点<br>" +
-            stoppedAt.toLocaleTimeString(
-                "ja-JP"
-            )
-        );
-
-    stopMarkers.push(marker);
-
-    document.getElementById(
-        "stopCount"
-    ).textContent =
-        `停止地点数：${stopMarkers.length}`;
-
-    navigator.vibrate?.(
-        [300]
-    );
-}
-
-
-// ========================================
-// 2地点間距離
-// ========================================
-
-function getDistanceMeters(
-    lat1,
-    lng1,
-    lat2,
-    lng2
-) {
-
-    const earthRadius =
-        6371000;
-
-    const latDifference =
-        degreesToRadians(
-            lat2 - lat1
-        );
-
-    const lngDifference =
-        degreesToRadians(
-            lng2 - lng1
-        );
-
-    const firstLatitude =
-        degreesToRadians(lat1);
-
-    const secondLatitude =
-        degreesToRadians(lat2);
-
-    const a =
-        Math.sin(
-            latDifference / 2
-        ) ** 2
-        +
-        Math.cos(firstLatitude)
-        *
-        Math.cos(secondLatitude)
-        *
-        Math.sin(
-            lngDifference / 2
-        ) ** 2;
-
-    const c =
-        2
-        *
-        Math.atan2(
-            Math.sqrt(a),
-            Math.sqrt(1 - a)
-        );
-
-    return earthRadius * c;
-}
-
-
-function degreesToRadians(
-    degrees
-) {
-
-    return degrees *
-        Math.PI /
-        180;
-}
-
-
-// ========================================
-// 共通処理
-// ========================================
-
-function setSearchMessage(
-    message,
-    type
-) {
-
-    searchStatus.textContent =
-        message;
-
-    searchStatus.classList.remove(
-        "success",
-        "error"
-    );
-
-    if (
-        type === "success" ||
-        type === "error"
-    ) {
-
-        searchStatus.classList.add(
-            type
-        );
-    }
-}
-
-
-function escapeHtml(value) {
-
-    return String(value)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;")
-        .replaceAll("'", "&#039;");
+    $("gpsInfo").textContent =
+        "このブラウザは位置情報に対応していません。";
 }
