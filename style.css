@@ -1,478 +1,293 @@
-:root {
-    --green: #238636;
-    --green-dark: #196c2e;
-
-    --red: #d93025;
-    --red-dark: #b3261e;
-
-    --orange: #e87900;
-    --orange-dark: #bf6200;
-
-    --blue: #0969da;
-    --blue-dark: #0758b8;
-
-    --purple: #6f42c1;
-    --purple-dark: #59359d;
-
-    --border: #d0d7de;
-    --background: #f6f8fa;
-    --panel: #ffffff;
-
-    --text: #1f2328;
-    --muted: #57606a;
-}
-
 * {
     box-sizing: border-box;
 }
 
 body {
-    max-width: 1000px;
     margin: 0 auto;
-    padding: 12px;
+    padding: 10px;
+    max-width: 900px;
 
-    color: var(--text);
-    background: var(--background);
+    background: #f3f6fa;
+    color: #17212b;
 
     font-family:
+        system-ui,
         -apple-system,
-        BlinkMacSystemFont,
         "Segoe UI",
         sans-serif;
 }
 
+/* ヘッダー */
+
 header {
-    margin-bottom: 14px;
-    text-align: center;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
 }
 
 h1 {
-    margin: 8px 0 2px;
-    font-size: 30px;
+    font-size: 1.4rem;
 }
 
 h2 {
-    margin: 0 0 14px;
-    font-size: 22px;
+    margin: 0 0 10px;
+    font-size: 1.15rem;
 }
 
-h3 {
-    margin: 12px 0 8px;
-    font-size: 17px;
+#modeLabel {
+    font-weight: bold;
+    color: #245f8c;
 }
 
-.subtitle {
-    margin: 0;
-    color: var(--muted);
-}
+/* パネル */
 
 .panel {
-    margin-bottom: 14px;
-    padding: 16px;
+    background: white;
 
-    border: 1px solid var(--border);
+    border: 1px solid #d5dee7;
     border-radius: 14px;
 
-    background: var(--panel);
+    padding: 13px;
+    margin: 10px 0;
 
     box-shadow:
-        0 2px 6px
-        rgba(31, 35, 40, 0.06);
+        0 2px 5px #0000000b;
 }
 
-.controls {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-}
+/* ボタン */
 
 button {
     border: none;
-    border-radius: 11px;
+    border-radius: 10px;
 
-    font-weight: 700;
+    min-height: 50px;
+    padding: 10px 12px;
+
+    font-size: 1rem;
+    font-weight: bold;
+    color: white;
 
     cursor: pointer;
-
     touch-action: manipulation;
 
     transition:
-        transform 0.12s ease,
-        filter 0.12s ease,
-        opacity 0.12s ease;
+        transform 0.12s,
+        filter 0.12s;
 }
 
 button:active {
-    transform: scale(0.95);
-    filter: brightness(0.78);
+    transform: scale(0.96);
+    filter: brightness(0.82);
+}
+
+button:focus-visible,
+input:focus-visible {
+    outline: 3px solid #f9bc4b;
+    outline-offset: 2px;
 }
 
 button:disabled {
-    cursor: not-allowed;
     opacity: 0.45;
+    cursor: not-allowed;
 }
 
-.main-button {
-    min-height: 68px;
-    padding: 8px;
-
-    color: white;
-    font-size: 18px;
+.green {
+    background: #23783d;
 }
 
-.start-button {
-    background: var(--green);
+.red {
+    background: #b72e2e;
 }
 
-.start-button:hover {
-    background: var(--green-dark);
+.blue {
+    background: #1768b5;
 }
 
-.stop-button {
-    background: var(--red);
+.purple {
+    background: #7040a7;
 }
 
-.stop-button:hover {
-    background: var(--red-dark);
+.orange {
+    background: #ad6108;
 }
 
-.clear-button {
-    background: var(--orange);
+.gray {
+    background: #596777;
 }
 
-.clear-button:hover {
-    background: var(--orange-dark);
-}
-
-.record-status {
-    margin: 12px 0 0;
-    padding: 12px;
-
-    border-radius: 10px;
-
-    font-size: 20px;
-    font-weight: 700;
-    text-align: center;
-}
-
-.record-status.recording {
-    color: #145523;
-    background: #dff4e3;
-}
-
-.record-status.stopped {
-    color: #8c1d18;
-    background: #fde4e2;
-}
-
-label {
-    display: block;
-
-    margin: 10px 0 5px;
-
-    font-weight: 700;
-}
-
-input {
+.wide {
     width: 100%;
-    min-height: 48px;
-
-    padding: 10px 12px;
-
-    border: 1px solid #8c959f;
-    border-radius: 9px;
-
-    font-size: 17px;
+    margin: 6px 0;
 }
 
-input:focus {
-    border-color: var(--blue);
-    outline: 3px solid rgba(9, 105, 218, 0.18);
-}
-
-.registration-buttons {
+.row {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
-
-    margin-top: 12px;
+    margin: 8px 0;
 }
 
-.secondary-button {
-    min-height: 56px;
+.row button {
+    width: 100%;
+}
+
+/* 配達先登録 */
+
+label:not(.switchline) {
+    display: block;
+    font-weight: bold;
+    margin: 12px 0 4px;
+}
+
+input:not([type="checkbox"]) {
+    width: 100%;
+    min-height: 46px;
+
     padding: 9px;
 
-    color: white;
-    font-size: 17px;
-}
+    font-size: 1rem;
 
-.search-button {
-    background: var(--blue);
-}
-
-.search-button:hover {
-    background: var(--blue-dark);
-}
-
-.manual-button {
-    background: var(--purple);
-}
-
-.manual-button:hover {
-    background: var(--purple-dark);
-}
-
-.register-button {
-    width: 100%;
-    min-height: 60px;
-
-    margin-top: 12px;
-    padding: 10px;
-
-    color: white;
-    background: var(--green);
-
-    font-size: 19px;
-}
-
-.message {
-    margin: 12px 0;
-    padding: 10px;
-
+    border: 1px solid #8996a5;
     border-radius: 8px;
-
-    color: var(--muted);
-    background: #f0f3f6;
 }
 
-.message.success {
-    color: #145523;
-    background: #dff4e3;
+/* 登録ON/OFF */
+
+.switchline {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+
+    font-weight: bold;
+    cursor: pointer;
 }
 
-.message.error {
-    color: #8c1d18;
-    background: #fde4e2;
+.switchline input {
+    width: 24px;
+    height: 24px;
+    accent-color: #1768b5;
 }
 
-.candidate-area {
-    display: none;
+/* 説明 */
 
-    margin-top: 12px;
-    padding: 10px;
-
-    border: 1px solid var(--border);
-    border-radius: 10px;
-
-    background: #f8fafc;
+.muted,
+.eyebrow {
+    color: #536271;
+    font-size: 0.9rem;
 }
 
-.candidate-area.visible {
-    display: block;
+/* 配達モード */
+
+.destination {
+    border: 2px solid #23783d;
 }
 
-#candidateList {
-    margin: 0;
-    padding: 0;
-
-    list-style: none;
-}
-
-.candidate-button {
-    width: 100%;
-    min-height: 52px;
-
-    margin-bottom: 7px;
-    padding: 9px 12px;
-
-    border: 1px solid #8c959f;
-
-    color: var(--text);
-    background: white;
-
-    font-size: 15px;
-    font-weight: 600;
-    text-align: left;
-}
-
-.candidate-button:hover {
-    background: #eaf3ff;
-}
-
-.selected-position {
-    margin-top: 12px;
-    padding: 10px 12px;
-
-    border-left: 5px solid var(--purple);
-    border-radius: 7px;
-
-    background: #f5f0ff;
-}
-
-.selected-position p {
+.destination h2 {
+    font-size: 1.75rem;
     margin: 5px 0;
 }
 
-.hint {
-    color: var(--muted);
-    font-size: 14px;
+/* 地図 */
+
+.mapTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.mapTop button {
+    min-height: 43px;
 }
 
 #map {
     width: 100%;
-    height: 500px;
+    height: 390px;
 
-    border: 1px solid var(--border);
-    border-radius: 12px;
-
-    overflow: hidden;
-}
-
-.map-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-
-    margin-top: 10px;
-
-    color: var(--muted);
-    font-size: 14px;
-}
-
-.section-title-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-
-.count-badge {
-    padding: 5px 10px;
-
-    border-radius: 20px;
-
-    color: white;
-    background: var(--blue);
-
-    font-weight: 700;
-}
-
-.house-list {
-    margin: 0;
-    padding: 0;
-
-    list-style: none;
-}
-
-.house-item {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 10px;
-
-    margin-bottom: 8px;
-    padding: 11px;
-
-    border: 1px solid var(--border);
     border-radius: 10px;
-
-    background: white;
+    border: 1px solid #b9c6d2;
 }
 
-.house-name {
+/* 配達先一覧 */
+
+.houseItem {
+    padding: 10px 4px;
+    border-bottom: 1px solid #d9e1e8;
+}
+
+.houseItem strong {
     display: block;
-
-    margin-bottom: 3px;
-
-    font-size: 17px;
-    font-weight: 700;
 }
 
-.house-address,
-.house-coordinates {
+.houseItem small {
     display: block;
-
-    color: var(--muted);
-    font-size: 13px;
+    color: #536271;
+    margin: 4px 0;
 }
 
-.house-actions {
+.houseActions {
     display: flex;
-    flex-direction: column;
     gap: 6px;
+    flex-wrap: wrap;
 }
 
-.small-button {
-    min-width: 72px;
+.houseActions button {
     min-height: 38px;
+    padding: 6px 12px;
+    font-size: 0.9rem;
+}
 
-    padding: 6px 9px;
+/* 順路番号 */
 
+.numberIcon {
+    background: #7040a7;
     color: white;
-    font-size: 14px;
-}
 
-.show-button {
-    background: var(--blue);
-}
+    border: 2px solid white;
+    border-radius: 50%;
 
-.delete-button {
-    background: var(--red);
-}
+    width: 29px;
+    height: 29px;
 
-.gps-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 7px 14px;
+    place-items: center;
+
+    font-weight: bold;
+
+    box-shadow: 0 1px 5px #0006;
 }
 
-.gps-grid p {
-    margin: 0;
-    padding: 9px;
+/* 非表示 */
 
-    border-radius: 7px;
-
-    background: #f6f8fa;
+[hidden] {
+    display: none !important;
 }
 
-@media (max-width: 650px) {
-    body {
-        padding: 8px;
+/* スマホ対応 */
+
+@media (max-width: 520px) {
+
+    #map {
+        height: 52vh;
+        min-height: 300px;
     }
 
-    h1 {
-        font-size: 25px;
+    header h1 {
+        font-size: 1.2rem;
     }
 
     .panel {
-        padding: 12px;
+        padding: 10px;
     }
 
-    .controls {
-        grid-template-columns: 1fr;
+    .mapTop button {
+        font-size: 0.86rem;
     }
 
-    .main-button {
-        width: 100%;
-        min-height: 62px;
+    .houseActions button {
+        flex: 1;
     }
 
-    .registration-buttons {
-        grid-template-columns: 1fr;
-    }
-
-    #map {
-        height: 420px;
-    }
-
-    .gps-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .house-item {
-        grid-template-columns: 1fr;
-    }
-
-    .house-actions {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-    }
 }
